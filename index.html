@@ -943,6 +943,7 @@ let worker      = null;
 let pyodideReady = false;
 let debounceTimer = null;
 let errorDecorations = null;
+let lint = null, lintVersion = -1;   // ob lint_plan findings + symbols for yamlModel at that version
 let releaseCatalog = null;       // { default, releases: [{version,label,url,hidden}] }
 let currentWheelUrl = null;
 
@@ -1004,6 +1005,7 @@ require(["vs/editor/editor.main"], () => {
   });
 
   yamlModel.onDidChangeContent(() => scheduleConvert());
+  registerLintProviders();
   yamlEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => { if (activeLeftTab === "filter") applyFilterText(); });
 
   // Tab switching
@@ -1882,7 +1884,7 @@ function startWorker(wheelUrl) {
   setOverlay("Initialising Pyodide…");
   setPyodideStatus("loading", "Starting…");
   // Cache-bust: worker.js evolves with index.html; keep them aligned.
-  worker = new Worker("worker.js?v=16");
+  worker = new Worker("worker.js?v=17");
 
   worker.onmessage = ({ data }) => {
     switch (data.type) {
@@ -1932,6 +1934,7 @@ function startWorker(wheelUrl) {
         }
         document.getElementById("version-select").disabled = false;
         renderCheck(data.ok, data.error, data.stats, data.mermaid, data.io_summary, data.mermaid_links);
+        setLint(data.lint, data.version, data.ok);
         break;
       case "snakefile":
         snakefilePending = false;
@@ -1973,7 +1976,7 @@ function scheduleConvert(delay = 600) {
   debounceTimer = setTimeout(() => {
     const yaml = yamlModel.getValue();
     setStatus("idle", "Converting…");
-    worker.postMessage({ type: "convert", yaml, picks: activePicks, until: activeUntil });
+    worker.postMessage({ type: "convert", yaml, picks: activePicks, until: activeUntil, version: yamlModel.getVersionId() });
   }, delay);
 }
 
@@ -2004,6 +2007,64 @@ function setPyodideStatus(state, label) {
   const el = document.getElementById("pyodide-status");
   el.className = state;
   document.getElementById("pyodide-label").textContent = label;
+}
+
+// A range from ob (1-based, end exclusive, end may be missing) as a Monaco range.
+function obRange(r) {
+  const endLine = r.end_line ?? r.line;
+  return new monaco.Range(r.line, r.column, endLine, r.end_column ?? yamlModel.getLineMaxColumn(Math.min(endLine, yamlModel.getLineCount())));
+}
+
+// Findings of `ob validate plan` (omnibenchmark >= 0.8.1) as Monaco markers. Older
+// wheels send no lint: markers are cleared and the single error line is used.
+function setLint(lintJson, version, checkOk) {
+  lint = lintJson ? JSON.parse(lintJson) : null;
+  lintVersion = version;
+  const diags = lint ? lint.diagnostics : [];
+  monaco.editor.setModelMarkers(yamlModel, "ob", diags.map(d => ({
+    ...(d.range ? obRange(d.range) : new monaco.Range(1, 1, 1, 1)),
+    severity: d.severity === "error" ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
+    message: d.message, code: d.code, source: "ob validate plan",
+  })));
+  const errors = diags.filter(d => d.severity === "error");
+  if (!errors.length) return;
+  clearErrorLine();   // the markers are exact; the guessed line is for what the linter does not cover
+  if (checkOk) {   // the plan loads, but `ob validate plan` would reject it
+    document.getElementById("check-badge").className = "check-badge error";
+    document.getElementById("check-icon").textContent = "✗";
+    setStatus("error", `ob validate plan: ${errors.length} error${errors.length > 1 ? "s" : ""}`);
+  }
+  const first = errors[0];
+  document.getElementById("check-msg").textContent =
+    (first.range ? `Line ${first.range.line}: ` : "") + first.message + (errors.length > 1 ? ` (+${errors.length - 1} more)` : "");
+}
+
+function registerLintProviders() {
+  const at = (e, pos) => e.range.line === pos.lineNumber && (e.range.end_line ?? e.range.line) === pos.lineNumber
+    && pos.column >= e.range.column && pos.column <= (e.range.end_column ?? Infinity);
+  const current = model => model === yamlModel && lint && model.getVersionId() === lintVersion;
+  monaco.languages.registerCodeActionProvider("yaml", {
+    provideCodeActions(model, _range, context) {
+      const actions = [];
+      if (current(model)) for (const m of context.markers) {
+        const d = lint.diagnostics.find(d => d.fix && d.message === m.message && d.range && d.range.line === m.startLineNumber && d.range.column === m.startColumn);
+        if (d) actions.push({
+          title: `Replace with '${d.fix.text}'`, kind: "quickfix", diagnostics: [m], isPreferred: true,
+          edit: { edits: [{ resource: model.uri, versionId: undefined, textEdit: { range: obRange(d.fix.range), text: d.fix.text } }] },
+        });
+      }
+      return { actions, dispose() {} };
+    },
+  });
+  monaco.languages.registerDefinitionProvider("yaml", {
+    provideDefinition(model, pos) {
+      if (!current(model) || !lint.symbols) return null;
+      const ref = lint.symbols.references.find(e => at(e, pos));
+      if (!ref) return null;
+      return lint.symbols.symbols.filter(s => s.kind === ref.kind && s.id === ref.id)
+        .map(s => ({ uri: model.uri, range: obRange(s.range) }));
+    },
+  });
 }
 
 function markErrorLine(lineNumber) {

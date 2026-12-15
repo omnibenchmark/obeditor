@@ -44,6 +44,14 @@ This file captures the load-bearing decisions so future changes stay aligned.
 - The pydantic `Benchmark` schema is **open** (no `extra="forbid"`).
   Unknown top-level keys (`canonical-url`, `subset-of`, `derived-from`)
   pass through validation. Don't add shims to make it strict.
+- On wheels that have it (omnibenchmark >= 0.8.1) the worker also runs
+  ob's linter (`core.lint.lint_plan`, in `lint_json`) on the **editor's
+  text** — never the pruned plan — and the page shows every finding as a
+  Monaco marker with its quick fix; `model.symbols.plan_symbols` feeds
+  go-to-definition. `missing-file` findings are dropped (no benchmark
+  directory in the browser). The linter *does* reject unknown keys other
+  than `x-…`, so it flags the provenance keys above; that is ob's verdict,
+  shown as is. Older wheels keep the single guessed error line.
 
 ## Versioning the toolchain
 

@@ -42,3 +42,11 @@ stats = json.loads(v["stats"])
 print(f"ok  views: total {stats.get('total')} rules{' (approx)' if stats.get('approx') else ''}")
 if expected is not None and not stats.get("approx"):
     assert stats["total"] == expected - 1, stats      # Snakefile adds `rule all`
+
+lint = ns["lint_json"](plan)                       # None before omnibenchmark 0.8.1
+if lint is not None:
+    lint = json.loads(lint)
+    assert not any(d["code"] == "missing-file" for d in lint["diagnostics"]), lint
+    bad = json.loads(ns["lint_json"](plan.replace("inputs:", "inptus:", 1)))["diagnostics"]
+    assert any(d["code"] == "unknown-key" and d["fix"]["text"] == "inputs" for d in bad), bad
+    print(f"ok  lint: {len(lint['diagnostics'])} findings, {len(lint['symbols']['symbols'])} symbols; typo gets a fix")

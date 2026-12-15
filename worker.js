@@ -723,6 +723,25 @@ const PREVIEW_PY = [
   "    filtered_yaml = _yaml.safe_dump(ordered, sort_keys=False, default_flow_style=False, width=120)",
   "    return filtered_yaml, parent_hash, parent_url, bench, eff_picks",
   "",
+  "def lint_json(yaml_content):",
+  "    # ob's own linter (omnibenchmark >= 0.8.1), always on the editor's text, never the",
+  "    # pruned plan: its ranges point into what the user sees. Older wheels return None",
+  "    # and keep the single guessed error line. 'missing-file' is dropped: there is no",
+  "    # benchmark directory in the browser. Symbols feed go-to-definition.",
+  "    try:",
+  "        from omnibenchmark.core.lint import lint_plan",
+  "    except Exception:",
+  "        return None",
+  "    from pathlib import Path as _P",
+  "    out = {'diagnostics': [d.to_dict() for d in lint_plan(_P('benchmark.yaml'), content=yaml_content)",
+  "                           if d.code != 'missing-file'], 'symbols': None}",
+  "    try:",
+  "        from omnibenchmark.model.symbols import plan_symbols",
+  "        out['symbols'] = plan_symbols(yaml_content)",
+  "    except Exception:",
+  "        pass",
+  "    return json.dumps(out)",
+  "",
   "def yaml_to_views(yaml_content, picks_json=None, until=None):",
   "    # Cheap views (graph / check / io / stage list). Derived straight from the parsed",
   "    # stages -- never expands the lineage DAG, so it can't hang on huge benchmarks.",
@@ -902,7 +921,7 @@ _ver
   }
 }
 
-async function convert(yaml, picks, until) {
+async function convert(yaml, picks, until, version) {
   if (!pyodide) return;
   try {
     // Pass yaml via globals to avoid any quoting/injection issues
@@ -912,7 +931,10 @@ async function convert(yaml, picks, until) {
     const result = await pyodide.runPythonAsync("yaml_to_views(_yaml_input, _picks_json, _until)");
     const obj = result.toJs({ dict_converter: Object.fromEntries });
     result.destroy();
-    self.postMessage({ type: "result", ok: obj.ok, stats: obj.stats, mermaid: obj.mermaid, mermaid_links: obj.mermaid_links, io_summary: obj.io_summary, error: obj.error, line: obj.line, wizard: obj.wizard, parent_hash: obj.parent_hash, parent_url: obj.parent_url });
+    // ponytail: the linter parses the plan a second time; fold it into yaml_to_views if large plans feel slow.
+    let lint = null;
+    try { lint = await pyodide.runPythonAsync("lint_json(_yaml_input)") ?? null; } catch (e) { console.warn("lint failed", e); }
+    self.postMessage({ type: "result", lint, version, ok: obj.ok, stats: obj.stats, mermaid: obj.mermaid, mermaid_links: obj.mermaid_links, io_summary: obj.io_summary, error: obj.error, line: obj.line, wizard: obj.wizard, parent_hash: obj.parent_hash, parent_url: obj.parent_url });
   } catch (e) {
     self.postMessage({ type: "result", ok: false, error: e.message });
   }
@@ -951,7 +973,7 @@ async function filterCmd({ yaml, picks, until, derivedFrom }) {
 
 self.onmessage = async ({ data }) => {
   if (data.type === "init")    await init(data.wheelUrl);
-  if (data.type === "convert") await convert(data.yaml, data.picks, data.until);
+  if (data.type === "convert") await convert(data.yaml, data.picks, data.until, data.version);
   if (data.type === "snakefile") await genSnakefile(data.yaml, data.picks, data.until);
   if (data.type === "filter")  await filterCmd(data);
 };
