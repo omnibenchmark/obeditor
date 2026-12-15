@@ -38,7 +38,3 @@ releases:
   - version: "0.5.0"
     label: "0.5.0"
     url: "https://files.pythonhosted.org/packages/62/93/29c3caf8e3b5ad9522006dae841382ac2fd1c7e2f06235154d70c22ac4c7/omnibenchmark-0.5.0-py3-none-any.whl"
-
-  - version: "0.4.0.post45"
-    label: "0.4.0.post45 (pre-release wheel)"
-    url: "./omnibenchmark-0.4.0.post45-py3-none-any.whl"

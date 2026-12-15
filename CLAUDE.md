@@ -68,7 +68,8 @@ This file captures the load-bearing decisions so future changes stay aligned.
 - `releases.yaml` is the catalog. `default:` selects the boot version;
   entries listed (in order) appear in the dropdown.
 - Phase out a version with `hidden: true` (soft) or by deleting the
-  entry (hard). The in-repo dev wheel is a relative URL.
+  entry (hard). No wheel is checked in today; a dev wheel shipped in the repo
+  would use a relative URL.
 - **Always bump `worker.js?v=N` when `worker.js` changes.** Browsers
   cache workers aggressively; without the cache-buster, users get a
   stale worker and silent missing-field bugs (e.g. an empty wizard).
