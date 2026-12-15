@@ -41,7 +41,7 @@ for name, picks in cases.items():
     kept = {(st["id"], m["id"]) for st in out["stages"] for m in st["modules"]}
     want = {(st.id, m.id) for st in bench.stages for m in st.modules if obfilter.keeps_module(picks, st.id, m.id)}
     assert kept == want, (name, kept ^ want)
-    assert out["subset-of"]["sha256"] == ns["_parent_hash"](plan)
+    assert out["x-subset-of"]["sha256"] == ns["_parent_hash"](plan)
     res = ns["filter_benchmark"](plan, json.dumps(picks), "https://example/derived")
     assert res["ok"], res
     blob = obfilter.unpack_blob(res["blob_packed"])          # ob accepts the editor's blob

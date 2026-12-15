@@ -42,16 +42,17 @@ This file captures the load-bearing decisions so future changes stay aligned.
   does; run it from a bare Python (pydantic + PyYAML only) so a missing
   mock fails there and not in the browser.
 - The pydantic `Benchmark` schema is **open** (no `extra="forbid"`).
-  Unknown top-level keys (`canonical-url`, `subset-of`, `derived-from`)
-  pass through validation. Don't add shims to make it strict.
+  Unknown top-level keys pass through `Benchmark` validation. Don't add
+  shims to make it strict.
 - On wheels that have it (omnibenchmark >= 0.8.1) the worker also runs
   ob's linter (`core.lint.lint_plan`, in `lint_json`) on the **editor's
   text** — never the pruned plan — and the page shows every finding as a
   Monaco marker with its quick fix; `model.symbols.plan_symbols` feeds
   go-to-definition. `missing-file` findings are dropped (no benchmark
   directory in the browser). The linter *does* reject unknown keys other
-  than `x-…`, so it flags the provenance keys above; that is ob's verdict,
-  shown as is. Older wheels keep the single guessed error line.
+  than `x-…`, which is why the editor's own provenance keys are
+  `x-subset-of` / `x-derived-from`. Older wheels keep the single guessed
+  error line.
 
 ## Versioning the toolchain
 
@@ -67,12 +68,12 @@ This file captures the load-bearing decisions so future changes stay aligned.
 
 - Filtering uses raw `yaml.safe_load` → mutate dict → `yaml.safe_dump`,
   **not** a pydantic round-trip. This preserves unknown top-level fields
-  (`canonical-url`, `subset-of`, `derived-from`) and avoids re-emitting
+  (`x-subset-of`, `x-derived-from`, anything else) and avoids re-emitting
   defaults the user didn't write.
 - Re-serialization is clean (no comment preservation). That's a deliberate
   call — comment-preserving YAML round-trips are fragile.
 - Header keys are reordered for readability: `id, name, description,
-  benchmarker, version, subset-of, derived-from, …rest`.
+  benchmarker, version, x-subset-of, x-derived-from, …rest`.
 - Parameter pruning (`first`, custom) **normalizes** legacy `values:`
   parameters into modern `params:` form (single-valued mappings). Modules
   using `all` are untouched. Don't try to preserve legacy format through
@@ -90,18 +91,18 @@ Three subtly different concepts — keep them straight:
 
 | Field           | Meaning                                                 |
 |-----------------|---------------------------------------------------------|
-| `canonical-url` | The benchmark's own published address (self-claim).     |
-| `derived-from`  | Where the editor *fetched* the YAML from this session.  |
-| `subset-of`     | Lineage: `{sha256, url?}` of the parent this was filtered from. |
+| `provenance.canonical_url` | The benchmark's own published address (self-claim; a field of ob's model). |
+| `x-derived-from` | Where the editor *fetched* the YAML from this session.  |
+| `x-subset-of`   | Lineage: `{sha256, url?}` of the parent this was filtered from. |
 
-- `subset-of` is content-addressed: SHA-256 of the parent's YAML text
+- `x-subset-of` is content-addressed: SHA-256 of the parent's YAML text
   after normalization (per-line rstrip + trailing newline). Hash is the
   source of truth; URL is a hint.
 - The selection blob's `parent.sha256` is a *different* hash:
   `Benchmark.summary_hash()` (execution-only fields), because that's what
   `ob run --filter` compares against. Don't unify them — administrative
   edits to the parent must not invalidate a slice on the CLI side.
-- `derived-from` is session state. It survives edits — the diverging
+- `x-derived-from` is session state. It survives edits — the diverging
   hash already signals modification — but the user can clear it via the
   source-pill `✕`.
 - A filtered file is itself a benchmark and can be filtered again. The

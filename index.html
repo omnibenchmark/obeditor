@@ -1884,7 +1884,7 @@ function startWorker(wheelUrl) {
   setOverlay("Initialising Pyodide…");
   setPyodideStatus("loading", "Starting…");
   // Cache-bust: worker.js evolves with index.html; keep them aligned.
-  worker = new Worker("worker.js?v=17");
+  worker = new Worker("worker.js?v=18");
 
   worker.onmessage = ({ data }) => {
     switch (data.type) {
@@ -2516,9 +2516,9 @@ function renderFilterResult() {
       <div style="font-size:12px;color:var(--text-dim);">
         ${nStages} stage${nStages===1?"":"s"} · ${nMods} module${nMods===1?"":"s"} ·
         ${nCombos} param combo${nCombos===1?"":"s"} ·
-        ${r.until ? 'until <code>' + escapeHtml(r.until) + '</code> · ' : ''}subset-of <code>sha256:${escapeHtml(shortHash)}…</code>
+        ${r.until ? 'until <code>' + escapeHtml(r.until) + '</code> · ' : ''}x-subset-of <code>sha256:${escapeHtml(shortHash)}…</code>
         ${r.parent_url ? '· provenance <code>' + escapeHtml(r.parent_url) + '</code>' : ''}
-        ${loadedSourceUrl ? '· derived-from <code>' + escapeHtml(loadedSourceUrl) + '</code>' : ''}
+        ${loadedSourceUrl ? '· x-derived-from <code>' + escapeHtml(loadedSourceUrl) + '</code>' : ''}
       </div>
     </div>
     <div class="result-section">
