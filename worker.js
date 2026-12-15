@@ -744,6 +744,17 @@ const PREVIEW_PY = [
   "        pass",
   "    return json.dumps(out)",
   "",
+  "def editor_schema_json():",
+  "    # What completion and hover in the editor run on: ob's plan schema, and its rules for",
+  "    # which field names an id of which kind. None on wheels without them (< 0.8.2).",
+  "    try:",
+  "        from omnibenchmark.model.schema import plan_json_schema",
+  "        from omnibenchmark.model.symbols import RULES",
+  "    except Exception:",
+  "        return None",
+  "    return json.dumps({'schema': plan_json_schema(),",
+  "                       'rules': [{'kind': r.kind, 'where': r.where} for r in RULES if not r.declares]})",
+  "",
   "def yaml_to_views(yaml_content, picks_json=None, until=None):",
   "    # Cheap views (graph / check / io / stage list). Derived straight from the parsed",
   "    # stages -- never expands the lineage DAG, so it can't hang on huge benchmarks.",
@@ -917,7 +928,9 @@ except Exception:
     _ver = 'unknown'
 _ver
 `);
-    self.postMessage({ type: "ready", version: String(version) });
+    let schema = null;
+    try { schema = await pyodide.runPythonAsync("editor_schema_json()") ?? null; } catch (e) { console.warn("schema failed", e); }
+    self.postMessage({ type: "ready", version: String(version), schema });
   } catch (e) {
     self.postMessage({ type: "result", ok: false, error: String(e) });
   }

@@ -943,6 +943,7 @@ let worker      = null;
 let pyodideReady = false;
 let debounceTimer = null;
 let errorDecorations = null;
+let plan = null, planSymbols = null;   // ob's plan schema + id rules (per wheel), last good symbol list
 let lint = null, lintVersion = -1;   // ob lint_plan findings + symbols for yamlModel at that version
 let releaseCatalog = null;       // { default, releases: [{version,label,url,hidden}] }
 let currentWheelUrl = null;
@@ -1006,6 +1007,7 @@ require(["vs/editor/editor.main"], () => {
 
   yamlModel.onDidChangeContent(() => scheduleConvert());
   registerLintProviders();
+  registerPlanProviders();
   yamlEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => { if (activeLeftTab === "filter") applyFilterText(); });
 
   // Tab switching
@@ -1884,7 +1886,7 @@ function startWorker(wheelUrl) {
   setOverlay("Initialising Pyodide…");
   setPyodideStatus("loading", "Starting…");
   // Cache-bust: worker.js evolves with index.html; keep them aligned.
-  worker = new Worker("worker.js?v=18");
+  worker = new Worker("worker.js?v=19");
 
   worker.onmessage = ({ data }) => {
     switch (data.type) {
@@ -1895,6 +1897,7 @@ function startWorker(wheelUrl) {
         break;
       case "ready":
         pyodideReady = true;
+        plan = data.schema ? JSON.parse(data.schema) : null;   // null on older wheels: no completion
         setOverlay(null);
         setPyodideStatus("ready", "Ready");
         setStatus("ok", "Pyodide ready — converting…");
@@ -2019,6 +2022,7 @@ function obRange(r) {
 // wheels send no lint: markers are cleared and the single error line is used.
 function setLint(lintJson, version, checkOk) {
   lint = lintJson ? JSON.parse(lintJson) : null;
+  if (lint && lint.symbols) planSymbols = lint.symbols;   // kept while the text is not valid YAML
   lintVersion = version;
   const diags = lint ? lint.diagnostics : [];
   monaco.editor.setModelMarkers(yamlModel, "ob", diags.map(d => ({
@@ -2037,6 +2041,92 @@ function setLint(lintJson, version, checkOk) {
   const first = errors[0];
   document.getElementById("check-msg").textContent =
     (first.range ? `Line ${first.range.line}: ` : "") + first.message + (errors.length > 1 ? ` (+${errors.length - 1} more)` : "");
+}
+
+// Where a position is in the plan: the path of keys ("*" for a list item) and whether
+// it is the value of a key. ponytail: by indentation (block style, one "- " a line),
+// since the text rarely parses while it is typed; flow mappings and block scalars
+// are not followed. Swap for a YAML parse if that bites.
+function yamlContextAt(model, pos) {
+  const parse = text => {
+    const m = /^( *)(-(?: +|$))?(.*)$/.exec(text);
+    const k = /^([\w.\-]+)\s*:(?:\s|$)/.exec(m[3]);
+    return { blank: !m[3] && !m[2] || m[3].startsWith("#"), dashCol: m[2] ? m[1].length : -1,
+             keyCol: m[1].length + (m[2] || "").length, key: k && k[1] };
+  };
+  const prefix = model.getLineContent(pos.lineNumber).slice(0, pos.column - 1);
+  const here = parse(prefix), path = [];
+  if (here.key) path.push(here.key);
+  let st = here.dashCol >= 0 ? { col: here.dashCol, dash: true } : { col: here.keyCol, dash: false };
+  if (st.dash) path.push("*");
+  for (let n = pos.lineNumber - 1; n >= 1 && (st.dash || st.col > 0); n--) {
+    const L = parse(model.getLineContent(n));
+    if (L.blank) continue;
+    if (st.dash) {
+      if (!L.key || L.keyCol > st.col || L.dashCol >= st.col) continue;   // a sibling item, or deeper
+      path.push(L.key);
+    } else if (L.dashCol >= 0 && L.dashCol < st.col) {
+      if (L.key && L.keyCol < st.col) path.push(L.key);
+    } else if (L.dashCol >= 0 || !L.key || L.keyCol >= st.col) continue;
+    else path.push(L.key);
+    if (L.dashCol >= 0) path.push("*");
+    st = L.dashCol >= 0 ? { col: L.dashCol, dash: true } : { col: L.keyCol, dash: false };
+  }
+  return { path: path.reverse(), value: !!here.key, word: /[\w.\-]*$/.exec(prefix)[0] };
+}
+
+// The schema nodes at a path; a field with several shapes gives several.
+function schemaAt(path) {
+  const expand = n => !n ? [] : n.$ref ? expand(plan.schema.definitions[n.$ref.split("/").pop()])
+    : (n.anyOf || n.oneOf) ? (n.anyOf || n.oneOf).flatMap(expand) : [n];
+  const step = (nodes, part) => nodes.flatMap(n => expand(part === "*" ? n.items
+    : (n.properties && n.properties[part]) || (typeof n.additionalProperties === "object" ? n.additionalProperties : null)));
+  return path.reduce(step, expand(plan.schema));
+}
+
+// Completion (keys, enum values, ids) and hover from ob's schema and symbol rules.
+function registerPlanProviders() {
+  const K = monaco.languages.CompletionItemKind;
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  // Ids of the kind a field names: `where` is the field, or the field's list.
+  const ids = (path, asKey) => {
+    const kinds = plan.rules.filter(r => {
+      const w = r.where.split("/"), keyed = w[w.length - 1] === "{key}";
+      return asKey ? keyed && same(w.slice(0, -1), path) : !keyed && (same(w, path) || same([...w, "*"], path));
+    }).map(r => r.kind);
+    const found = (planSymbols ? planSymbols.symbols : []).filter(s => kinds.includes(s.kind));
+    return [...new Map(found.map(s => [s.id, s])).values()];
+  };
+  monaco.languages.registerCompletionItemProvider("yaml", {
+    triggerCharacters: [" "],
+    provideCompletionItems(model, pos, ctx) {
+      if (model !== yamlModel || !plan) return { suggestions: [] };
+      const c = yamlContextAt(model, pos), nodes = schemaAt(c.path), out = new Map();
+      const range = new monaco.Range(pos.lineNumber, pos.column - c.word.length, pos.lineNumber, pos.column);
+      const add = (label, item) => { if (!out.has(label)) out.set(label, { label, insertText: label, range, ...item }); };
+      if (!c.value && ctx.triggerCharacter !== " ") {   // a key; not offered on every space of an indent
+        for (const n of nodes) for (const [k, p] of Object.entries(n.properties || {}))
+          if (!p.doNotSuggest) add(k, { kind: K.Property, insertText: k + ": ", documentation: p.description, tags: p.deprecated ? [1] : undefined });
+        for (const s of ids(c.path, true)) add(s.id, { kind: K.Reference, insertText: s.id + ": ", detail: s.kind, documentation: s.detail });
+      }
+      for (const n of nodes.concat(c.value ? schemaAt([...c.path, "*"]) : []))
+        for (const v of n.enum || []) if (v != null && typeof v !== "object") add(String(v), { kind: K.EnumMember });
+      for (const s of ids(c.path, false)) add(s.id, { kind: K.Reference, detail: s.kind + (s.container ? " of " + s.container : ""), documentation: s.detail });
+      return { suggestions: [...out.values()] };
+    },
+  });
+  monaco.languages.registerHoverProvider("yaml", {
+    provideHover(model, pos) {
+      if (model !== yamlModel || !plan) return null;
+      const m = /^(\s*(?:-\s+)?)([\w.\-]+)\s*:/.exec(model.getLineContent(pos.lineNumber));
+      if (!m || pos.column <= m[1].length || pos.column > m[1].length + m[2].length + 1) return null;
+      const c = yamlContextAt(model, { lineNumber: pos.lineNumber, column: m[0].length + 1 });
+      const prop = schemaAt(c.path.slice(0, -1)).map(n => n.properties && n.properties[m[2]]).find(Boolean);
+      if (!prop || !prop.description) return null;
+      return { range: new monaco.Range(pos.lineNumber, m[1].length + 1, pos.lineNumber, m[1].length + m[2].length + 1),
+               contents: [{ value: `**${m[2]}**${prop.deprecated ? " *(deprecated)*" : ""}` }, { value: prop.description }] };
+    },
+  });
 }
 
 function registerLintProviders() {

@@ -50,3 +50,10 @@ if lint is not None:
     bad = json.loads(ns["lint_json"](plan.replace("inputs:", "inptus:", 1)))["diagnostics"]
     assert any(d["code"] == "unknown-key" and d["fix"]["text"] == "inputs" for d in bad), bad
     print(f"ok  lint: {len(lint['diagnostics'])} findings, {len(lint['symbols']['symbols'])} symbols; typo gets a fix")
+
+ed = ns["editor_schema_json"]()                    # None before omnibenchmark 0.8.2
+if ed is not None:
+    ed = json.loads(ed)
+    assert "software_environment" in ed["schema"]["definitions"]["Module"]["properties"]
+    assert {"kind": "output", "where": "stages/*/inputs"} in ed["rules"], ed["rules"]
+    print(f"ok  editor schema: {len(ed['schema']['definitions'])} definitions, {len(ed['rules'])} id rules")

@@ -53,6 +53,15 @@ This file captures the load-bearing decisions so future changes stay aligned.
   than `x-…`, which is why the editor's own provenance keys are
   `x-subset-of` / `x-derived-from`. Older wheels keep the single guessed
   error line.
+- Completion and hover (omnibenchmark >= 0.8.2) are a small Monaco
+  provider in `index.html`, not `monaco-yaml` (it needs a bundler). The
+  worker sends `model.schema.plan_json_schema()` and the non-declaring
+  `model.symbols.RULES` once, in the `ready` message; keys, enum values
+  and hover text come from the schema, id suggestions from the rules plus
+  the last good `plan_symbols`. The cursor's path is found by indentation
+  (`yamlContextAt`), because the text rarely parses mid-typing. Don't
+  hardcode field names in the page — a new ob field should need no change
+  here.
 
 ## Versioning the toolchain
 
