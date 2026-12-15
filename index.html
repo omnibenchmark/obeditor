@@ -987,6 +987,9 @@ require(["vs/editor/editor.main"], () => {
     automaticLayout: true,
     tabSize: 2,
     glyphMargin: true,
+    // Monaco's YAML grammar colours a plain scalar (a key until its colon is typed) as a
+    // string, and suggestions do not open inside strings by default.
+    quickSuggestions: { other: true, strings: true, comments: false },
   });
 
   // Right: one editor, two models
